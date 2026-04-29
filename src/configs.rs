@@ -328,16 +328,35 @@ pub struct Session {
     pub windows: Option<Vec<Window>>,
 }
 
+pub type SessionSpec = Session;
+
 #[derive(Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Window {
     pub name: Option<String>,
     pub path: Option<String>,
     pub panes: Option<Vec<Pane>>,
     pub command: Option<String>,
+    pub tmux_layout: Option<String>,
 }
 
-#[derive(Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Pane {}
+pub type WindowSpec = Window;
+
+#[derive(Default, Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
+pub struct Pane {
+    pub path: Option<String>,
+    pub command: Option<String>,
+    pub split: Option<PaneSplit>,
+    pub size: Option<u8>,
+}
+
+pub type PaneSpec = Pane;
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum PaneSplit {
+    Horizontal,
+    Vertical,
+}
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PickerColorConfig {

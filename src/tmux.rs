@@ -36,6 +36,15 @@ impl Tmux {
             .unwrap_or_else(|_| panic!("Failed to execute the tmux command `{args:?}`"))
     }
 
+    fn execute_tmux_command_strings(&self, args: &[String]) -> process::Output {
+        process::Command::new("tmux")
+            .args(["-L", &self.socket_name])
+            .args(args)
+            .stdin(process::Stdio::inherit())
+            .output()
+            .unwrap_or_else(|_| panic!("Failed to execute the tmux command `{args:?}`"))
+    }
+
     fn replace_with_tmux_command(&self, args: &[&str]) -> std::io::Error {
         process::Command::new("tmux")
             .args(["-L", &self.socket_name])
@@ -47,6 +56,19 @@ impl Tmux {
     fn stdout_to_string(output: process::Output) -> String {
         String::from_utf8(output.stdout)
             .expect("The output of a `tmux` command should always be valid utf-8")
+    }
+
+    fn output_to_result(output: process::Output) -> Result<String> {
+        if output.status.success() {
+            Ok(Tmux::stdout_to_string(output))
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            Err(TmsError::TmuxError).attach_printable(if stderr.is_empty() {
+                "tmux command failed".into()
+            } else {
+                stderr
+            })
+        }
     }
 
     // Wrapper around various tmux commands
@@ -71,9 +93,42 @@ impl Tmux {
         self.execute_tmux_command(&args)
     }
 
+    pub fn new_session_window_id(
+        &self,
+        name: &str,
+        path: Option<&str>,
+        window_name: Option<&str>,
+    ) -> String {
+        let mut args = vec![
+            "new-session".to_string(),
+            "-d".to_string(),
+            "-P".to_string(),
+            "-F".to_string(),
+            "#{window_id}".to_string(),
+            "-s".to_string(),
+            name.to_string(),
+        ];
+
+        if let Some(path) = path {
+            args.extend(["-c".to_string(), path.to_string()]);
+        }
+
+        if let Some(window_name) = window_name {
+            args.extend(["-n".to_string(), window_name.to_string()]);
+        }
+
+        let output = self.execute_tmux_command_strings(&args);
+        Tmux::stdout_to_string(output).trim().to_string()
+    }
+
     pub fn list_sessions(&self, format: &str) -> String {
         let output = self.execute_tmux_command(&["list-sessions", "-F", format]);
         Tmux::stdout_to_string(output)
+    }
+
+    pub fn try_list_sessions(&self, format: &str) -> Result<String> {
+        let output = self.execute_tmux_command(&["list-sessions", "-F", format]);
+        Tmux::output_to_result(output)
     }
 
     pub fn current_session(&self, format: &str) -> String {
@@ -190,8 +245,41 @@ impl Tmux {
         self.execute_tmux_command(&args)
     }
 
+    pub fn new_window_id(
+        &self,
+        name: Option<&str>,
+        path: Option<&str>,
+        session: Option<&str>,
+    ) -> String {
+        let mut args = vec![
+            "new-window".to_string(),
+            "-P".to_string(),
+            "-F".to_string(),
+            "#{window_id}".to_string(),
+        ];
+
+        if let Some(name) = name {
+            args.extend(["-n".to_string(), name.to_string()]);
+        };
+
+        if let Some(path) = path {
+            args.extend(["-c".to_string(), path.to_string()]);
+        }
+
+        if let Some(session) = session {
+            args.extend(["-t".to_string(), session.to_string()]);
+        }
+
+        let output = self.execute_tmux_command_strings(&args);
+        Tmux::stdout_to_string(output).trim().to_string()
+    }
+
     pub fn kill_window(&self, window: &str) -> process::Output {
         self.execute_tmux_command(&["kill-window", "-t", window])
+    }
+
+    pub fn rename_window(&self, target: &str, name: &str) -> process::Output {
+        self.execute_tmux_command(&["rename-window", "-t", target, name])
     }
 
     pub fn list_windows(&self, format: &str, session: Option<&str>) -> String {
@@ -205,8 +293,83 @@ impl Tmux {
         Tmux::stdout_to_string(output)
     }
 
+    pub fn try_list_windows(&self, format: &str, session: Option<&str>) -> Result<String> {
+        let mut args = vec!["list-windows", "-F", format];
+
+        if let Some(session) = session {
+            args.extend(["-t", session]);
+        }
+
+        let output = self.execute_tmux_command(&args);
+        Tmux::output_to_result(output)
+    }
+
+    pub fn list_panes(&self, format: &str, target: Option<&str>) -> String {
+        let mut args = vec!["list-panes", "-F", format];
+
+        if let Some(target) = target {
+            args.extend(["-t", target]);
+        }
+
+        let output = self.execute_tmux_command(&args);
+        Tmux::stdout_to_string(output)
+    }
+
+    pub fn try_list_panes(&self, format: &str, target: Option<&str>) -> Result<String> {
+        let mut args = vec!["list-panes", "-F", format];
+
+        if let Some(target) = target {
+            args.extend(["-t", target]);
+        }
+
+        let output = self.execute_tmux_command(&args);
+        Tmux::output_to_result(output)
+    }
+
     pub fn select_window(&self, window: &str) -> process::Output {
         self.execute_tmux_command(&["select-window", "-t", window])
+    }
+
+    pub fn split_window(
+        &self,
+        target: &str,
+        horizontal: bool,
+        size: Option<u8>,
+        path: Option<&str>,
+    ) -> String {
+        let mut args = vec![
+            "split-window".to_string(),
+            "-P".to_string(),
+            "-F".to_string(),
+            "#{pane_id}".to_string(),
+        ];
+
+        if horizontal {
+            args.push("-h".to_string());
+        } else {
+            args.push("-v".to_string());
+        }
+
+        args.extend(["-t".to_string(), target.to_string()]);
+
+        if let Some(size) = size {
+            args.extend(["-l".to_string(), format!("{size}%")]);
+        }
+
+        if let Some(path) = path {
+            args.extend(["-c".to_string(), path.to_string()]);
+        }
+
+        let output = self.execute_tmux_command_strings(&args);
+        Tmux::stdout_to_string(output).trim().to_string()
+    }
+
+    pub fn select_layout(&self, target: &str, layout: &str) -> process::Output {
+        self.execute_tmux_command(&["select-layout", "-t", target, layout])
+    }
+
+    pub fn select_pane(&self, target: &str) -> process::Output {
+        self.execute_tmux_command(&["select-pane", "-t", target])
     }
 
     // miscellaneous
@@ -235,6 +398,11 @@ impl Tmux {
     pub fn display_message(&self, format: &str) -> String {
         let output = self.execute_tmux_command(&["display-message", "-p", format]);
         Tmux::stdout_to_string(output)
+    }
+
+    pub fn display_message_target(&self, format: &str, target: &str) -> String {
+        let output = self.execute_tmux_command(&["display-message", "-p", "-t", target, format]);
+        Tmux::stdout_to_string(output).trim().to_string()
     }
 
     pub fn refresh_client(&self) -> process::Output {

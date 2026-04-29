@@ -5,6 +5,7 @@ pub mod error;
 pub mod keymap;
 pub mod marks;
 pub mod picker;
+pub mod preset;
 pub mod repos;
 pub mod session;
 pub mod tmux;

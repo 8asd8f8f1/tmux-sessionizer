@@ -84,6 +84,9 @@ Usage: tms [COMMAND]
 Commands:
   config        Configure the defaults for search paths and excluded directories
   start         Initialize tmux with the default sessions
+  save          Save running tmux sessions so they can be restored later
+  restore       Restore tmux sessions from the saved state file
+  preset        Open a configured session preset
   switch        Display other sessions with a fuzzy finder and a preview window
   windows       Display the current session's windows with a fuzzy finder and a preview window
   kill          Kill the current tmux session and jump to another
@@ -100,6 +103,44 @@ Commands:
 Options:
   -h, --help     Print help
   -V, --version  Print version
+```
+
+### Session presets and restore
+
+`tms save` captures running tmux sessions into a state file. By default this is
+`$XDG_STATE_HOME/tms/sessions.toml`, falling back to `~/.local/state/tms/sessions.toml`. Set
+`TMS_STATE_FILE` to override it. Saved sessions include session names, windows, pane working
+directories, and exact tmux layouts. Running commands are not saved because tmux does not reliably
+expose the full original command line.
+
+`tms restore` recreates the saved sessions. Existing sessions are skipped and reported.
+
+Reusable presets live in the config file under `sessions`. `tms preset <name>` opens one preset, and
+`tms start` opens all configured presets.
+
+```toml
+[[sessions]]
+name = "dev"
+path = "~/code/app"
+
+[[sessions.windows]]
+name = "editor"
+path = "~/code/app"
+
+[[sessions.windows.panes]]
+command = "nvim"
+
+[[sessions.windows.panes]]
+split = "vertical"
+size = 35
+command = "cargo test"
+
+[[sessions.windows]]
+name = "server"
+path = "~/code/app"
+
+[[sessions.windows.panes]]
+command = "./scripts/dev-server.sh"
 ```
 
 ### Configuring defaults

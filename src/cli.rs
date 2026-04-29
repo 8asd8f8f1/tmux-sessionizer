@@ -14,6 +14,7 @@ use crate::{
     execute_command, get_single_selection,
     marks::{marks_command, MarksCommand},
     picker::Preview,
+    preset::{restore_saved_sessions, restore_session_specs, save_current_sessions},
     repos::RepoProvider,
     session::{create_sessions, SessionContainer},
     tmux::Tmux,
@@ -39,6 +40,13 @@ pub enum CliCommand {
     Config(Box<ConfigCommand>),
     /// Initialize tmux with the default sessions
     Start,
+    /// Save running tmux sessions so they can be restored later
+    Save,
+    /// Restore tmux sessions from the saved state file
+    Restore,
+    #[command(arg_required_else_help = true)]
+    /// Open a configured session preset
+    Preset(PresetCommand),
     /// Display other sessions with a fuzzy finder and a preview window
     Switch,
     /// Display the current session's windows with a fuzzy finder and a preview window
@@ -183,6 +191,12 @@ pub struct OpenSessionCommand {
     session: Box<str>,
 }
 
+#[derive(Debug, Args)]
+pub struct PresetCommand {
+    /// Name of the configured preset to open.
+    name: String,
+}
+
 impl Cli {
     pub fn handle_sub_commands(&self, tmux: &Tmux) -> Result<SubCommandGiven> {
         // Get the configuration from the config file
@@ -191,6 +205,21 @@ impl Cli {
         match &self.command {
             Some(CliCommand::Start) => {
                 start_command(config, tmux)?;
+                Ok(SubCommandGiven::Yes)
+            }
+
+            Some(CliCommand::Save) => {
+                save_command(tmux)?;
+                Ok(SubCommandGiven::Yes)
+            }
+
+            Some(CliCommand::Restore) => {
+                restore_command(tmux)?;
+                Ok(SubCommandGiven::Yes)
+            }
+
+            Some(CliCommand::Preset(args)) => {
+                preset_command(args, config, tmux)?;
                 Ok(SubCommandGiven::Yes)
             }
 
@@ -265,40 +294,53 @@ impl Cli {
 
 fn start_command(config: Config, tmux: &Tmux) -> Result<()> {
     if let Some(sessions) = &config.sessions {
-        for session in sessions {
-            let session_path = session
-                .path
-                .as_ref()
-                .map(shellexpand::full)
-                .transpose()
-                .change_context(TmsError::IoError)?;
-
-            tmux.new_session(session.name.as_deref(), session_path.as_deref());
-
-            if let Some(windows) = &session.windows {
-                for window in windows {
-                    let window_path = window
-                        .path
-                        .as_ref()
-                        .map(shellexpand::full)
-                        .transpose()
-                        .change_context(TmsError::IoError)?;
-
-                    tmux.new_window(window.name.as_deref(), window_path.as_deref(), None);
-
-                    if let Some(window_command) = &window.command {
-                        tmux.send_keys(window_command, None);
-                    }
-                }
-                tmux.kill_window(":1");
-            }
-        }
-        tmux.attach_session(None, None);
+        let summary = restore_session_specs(sessions, tmux, true)?;
+        print_restore_summary("Started", &summary);
     } else {
         tmux.tmux();
     }
 
     Ok(())
+}
+
+fn save_command(tmux: &Tmux) -> Result<()> {
+    let summary = save_current_sessions(tmux)?;
+    println!(
+        "Saved {} session(s) to {}",
+        summary.session_count,
+        summary.path.display()
+    );
+    Ok(())
+}
+
+fn restore_command(tmux: &Tmux) -> Result<()> {
+    let summary = restore_saved_sessions(tmux)?;
+    print_restore_summary("Restored", &summary);
+    Ok(())
+}
+
+fn preset_command(args: &PresetCommand, config: Config, tmux: &Tmux) -> Result<()> {
+    let preset = config
+        .sessions
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .find(|session| session.name.as_deref() == Some(args.name.as_str()))
+        .ok_or_else(|| TmsError::SessionNotFound(args.name.clone()))?;
+
+    let summary = restore_session_specs(std::slice::from_ref(preset), tmux, true)?;
+    print_restore_summary("Opened preset", &summary);
+    Ok(())
+}
+
+fn print_restore_summary(action: &str, summary: &crate::preset::RestoreSummary) {
+    println!("{} {} session(s)", action, summary.created.len());
+    if !summary.skipped.is_empty() {
+        println!(
+            "Skipped existing session(s): {}",
+            summary.skipped.join(", ")
+        );
+    }
 }
 
 fn switch_command(config: Config, tmux: &Tmux) -> Result<()> {
